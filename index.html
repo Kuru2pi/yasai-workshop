@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LINE+Seed+JP:wght@400;700;800&display=swap">
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 <form id="login" hidden>
@@ -20,21 +20,30 @@
 <div id="app" hidden>
 <header>
   <h1 id="title"></h1>
-  <p id="count" aria-live="polite"></p>
+  <div class="side">
+    <p id="count" aria-live="polite"></p>
+    <button id="add" type="button">タスクを追加</button>
+  </div>
 </header>
 <main id="flow">
   <svg id="lines" aria-hidden="true"></svg>
   <h2 id="h1"></h2>
-  <div class="scroll"><div class="track" id="track">
+  <div class="scroll"><div class="track" id="k1">
     <svg id="lines1" aria-hidden="true"></svg>
     <div class="row six" id="g1"></div>
   </div></div>
   <p class="stone dark" id="s1"></p>
   <h2 id="h2"></h2>
-  <div class="row four" id="g2"></div>
+  <div class="scroll"><div class="track" id="k2">
+    <svg id="lines2" aria-hidden="true"></svg>
+    <div class="row four" id="g2"></div>
+  </div></div>
   <p class="stone lime" id="s2"></p>
   <h2 id="h3"></h2>
-  <div class="row three" id="g3"></div>
+  <div class="scroll"><div class="track" id="k3">
+    <svg id="lines3" aria-hidden="true"></svg>
+    <div class="row three" id="g3"></div>
+  </div></div>
 </main>
 </div>
 <dialog id="panel" aria-labelledby="ptitle">
@@ -43,7 +52,7 @@
     <div id="body"></div>
   </div>
 </dialog>
-<script src="store.js?v=21"></script>
-<script src="app.js?v=21"></script>
+<script src="store.js?v=22"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

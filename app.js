@@ -9,7 +9,8 @@ let DATA, TASKS = [], shots = {};   // shots は 番号 → [{id, src / text / p
 const KEY = "yasai-workshop-pass";
 
 async function load(){
-  const list = await Store.list();
+  const [list, ed] = await Promise.all([Store.list(), Store.edits()]);
+  TASKS = [...DATA.tasks, ...ed.tasks].map(t => t.n in ed.who ? {...t, who:ed.who[t.n]} : t);
   shots = {};
   list.forEach(x=>(shots[x.task] ??= []).push({...x.body, id:x.id}));
 }
@@ -21,17 +22,24 @@ function who(t){
 }
 
 function cards(){
+  const rows = {1:[],2:[],3:[]};
   for(const t of TASKS){
     const s = shots[t.n];
     const c = el("button",{class:"card"+(s?"":" none"),id:"t"+t.n,type:"button",
         "aria-label":`${t.n} ${t.title}、${t.who||"担当は未定"}、${s?"提出済み":"未提出"}`},
       el("span",{class:"pic"}, !s ? "未提出" : s[0].text ? el("span",{class:"memo"}, s[0].text) : el("img",{src:s[0].src,alt:""})),
       el("span",{class:"meta"}, String(t.n), who(t)),
-      el("span",{class:"name"}, t.short),
-      el("span",{class:"mini"}, ...t.mini.split("|").map(x=>el("span",{}, x))));
-    c.onclick = () => { location.hash = t.n; };
-    const old = $("#t"+t.n);
-    old ? old.replaceWith(c) : $("#g"+t.g).append(c);
+      el("span",{class:"name"}, t.short || t.title),
+      t.mini ? el("span",{class:"mini"}, ...t.mini.split("|").map(x=>el("span",{}, x))) : el("span",{class:"mini long"}, t.title));
+    c.onclick = () => go(t.n);
+    rows[t.g].push(c);
+  }
+  // 足したタスクは同じ段の右に並べる。入りきらなければ横に動かす
+  for(const [g,base] of [[1,6],[2,4],[3,3]]){
+    const n = g===1 ? rows[1].length-2 : rows[g].length;   // 7と8は、5と6の下
+    $("#g"+g).replaceChildren(...rows[g]);
+    $("#k"+g).style.setProperty("--n", n);
+    $("#k"+g).classList.toggle("more", n>base);
   }
   const done = TASKS.filter(t=>shots[t.n]).length;
   $("#count").replaceChildren(`${TASKS.length}個のうち`, el("b",{},String(done)), "個 提出済み");
@@ -62,12 +70,84 @@ function shot(t,x,i){
   return fig;
 }
 
+// 担当を選ぶボタンと、名前を書く欄
+function picker(now, pick){
+  const names = [...Object.keys(DATA.colors), "全員"], other = now && !names.includes(now) ? now : "";
+  const box = el("div",{class:"chips",role:"group","aria-label":"担当"});
+  for(const x of [...names, ""]){
+    const b = el("button",{type:"button",class:"chip","aria-pressed":String(x===(now||""))}, x || "未定");
+    if(DATA.colors[x]) b.style.setProperty("--c", DATA.colors[x]);
+    b.onclick = () => { mark(b); input.value = ""; pick(x, true); };
+    box.append(b);
+  }
+  const mark = b => box.querySelectorAll(".chip").forEach(c=>c.setAttribute("aria-pressed", String(c===b)));
+  const input = el("input",{class:"field",type:"text",maxlength:"12",placeholder:"ほかの名前を書く","aria-label":"ほかの名前を書く"});
+  input.value = other;
+  input.oninput = () => { const v = input.value.trim(); mark(v ? null : box.lastChild); pick(v, false); };
+  return {box, input};
+}
+
+let editing = false;   // 担当を変えている途中か
+function whoEdit(t){
+  const set = v => {
+    if(v === (t.who||"")){ editing = false; detail(t); return; }
+    send(t, async () => { await Store.setWho(t.n, v); editing = false; }, "変えています…", "#wmsg", "");
+  };
+  const {box, input} = picker(t.who, (v,now) => { if(now) set(v); });
+  const ok = el("button",{class:"open",type:"button"}, "決める");
+  ok.onclick = () => { const v = input.value.trim(); v ? set(v) : input.focus(); };
+  return el("div",{class:"whoedit"}, box, el("div",{class:"pair"}, input, ok), el("p",{id:"wmsg",class:"msg",role:"status"}));
+}
+
+// タスクを足す画面。閉じても書きかけは残る
+const fresh = () => ({title:"", g:0, who:"", about:""});
+let draft = fresh();
+function addForm(){
+  const title = el("input",{class:"field",id:"ntitle",type:"text",maxlength:"40",autocomplete:"off"});
+  title.value = draft.title; title.oninput = () => { draft.title = title.value; };
+  const when = el("div",{class:"chips",role:"group","aria-label":"いつやるか"});
+  DATA.heads.forEach((h,i)=>{
+    const b = el("button",{type:"button",class:"chip","aria-pressed":String(draft.g===i+1)}, h);
+    b.onclick = () => { draft.g = i+1; [...when.children].forEach(c=>c.setAttribute("aria-pressed", String(c===b))); };
+    when.append(b);
+  });
+  const {box, input} = picker(draft.who, v => { draft.who = v; });
+  const about = el("textarea",{class:"field",id:"nabout",rows:"3",maxlength:"1000"});
+  about.value = draft.about; about.oninput = () => { draft.about = about.value; };
+  const msg = el("p",{class:"msg",role:"status"}), go = el("button",{class:"btn",type:"submit"}, "追加する");
+  const f = el("form",{},
+    el("label",{class:"keylabel",for:"ntitle"}, "タスクの名前"), title,
+    el("p",{class:"keylabel"}, "いつやるか"), when,
+    el("p",{class:"keylabel"}, "担当"), box, input,
+    el("label",{class:"keylabel",for:"nabout"}, "内容（なくてもよい）"), about,
+    go, msg);
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const name = draft.title.trim();
+    if(!name){ msg.textContent = "タスクの名前を書いてください。"; title.focus(); return; }
+    if(!draft.g){ msg.textContent = "いつやるかを選んでください。"; when.firstChild.focus(); return; }
+    if(busy) return;
+    busy = true; go.disabled = true; msg.textContent = "追加しています…";
+    try{
+      const n = await Store.addTask(Math.max(...TASKS.map(t=>t.n))+1, {g:draft.g, title:name, about:draft.about.trim()}, draft.who);
+      draft = fresh();
+      try{ await load(); }catch(e){ location.reload(); return; }
+      cards(); lines();
+      $("#panel").close();
+      const c = $("#t"+n);
+      if(c){ c.focus({preventScroll:true}); c.scrollIntoView({block:"center",inline:"center"}); }
+    }catch(e){ msg.textContent = why(e); }
+    busy = false; go.disabled = false;
+  };
+  $("#body").replaceChildren(el("h3",{id:"ptitle"}, "タスクを追加"), f);
+}
+
 const drafts = {};   // 書きかけの文字
 
 // 画像やPDFは選ぶとすぐ、文字はボタンで提出する
 function form(t){
   const note = el("p",{class:"small"}, "見られるのは、パスワードを知っている人だけです。");
-  const msg = el("p",{id:"msg",role:"status"});
+  const msg = el("p",{id:"msg",class:"msg",role:"status"});
   const file = el("input",{id:"file",type:"file",accept:"image/*,application/pdf,.pdf",multiple:""});
   file.onchange = () => {
     const fs = [...file.files]; file.value = "";
@@ -88,22 +168,25 @@ function form(t){
     el("label",{class:"keylabel",for:"text"}, "文字で提出する"), text, go, note];
 }
 
+const why = e => e.message==="403" ? "パスワードが変わったようです。ページを開き直してください。"
+  : e.message==="file" ? "このファイルは読み込めませんでした。JPG、PNG、PDFで試してください。"
+  : e.message==="big" ? "PDFが大きすぎます。15MBまでにしてください。"
+  : "うまくいきませんでした。通信を確かめて、もう一度試してください。";
+
 let busy = false;
-async function send(t, work, first){
+async function send(t, work, first, at="#msg", done="できました。"){
   if(busy) return;
-  const say = m => { const e=$("#msg"); if(e) e.textContent = m; };
+  const say = m => { const e=$(at); if(e) e.textContent = m; };
   busy = true; say(first);
   let m;
-  try{ await work(say); m = "できました。"; }
-  catch(e){
-    m = e.message==="403" ? "パスワードが変わったようです。ページを開き直してください。"
-      : e.message==="file" ? "このファイルは読み込めませんでした。JPG、PNG、PDFで試してください。"
-      : e.message==="big" ? "PDFが大きすぎます。15MBまでにしてください。"
-      : "うまくいきませんでした。通信を確かめて、もう一度試してください。";
-  }
+  try{ await work(say); m = done; }
+  catch(e){ m = why(e); }
   try{ await load(); cards(); lines(); }catch(e){}
   busy = false;
-  if(location.hash==="#"+t.n){ detail(t); say(m); }
+  if(location.hash==="#"+t.n){
+    const now = TASKS.find(x=>x.n===t.n);
+    if(now){ detail(now); say(m); } else $("#panel").close();
+  }
 }
 
 function detail(t){
@@ -111,65 +194,91 @@ function detail(t){
   const box = s.length
     ? el("div",{class:"shots"}, ...s.map((x,i)=>shot(t,x,i)))
     : el("div",{class:"empty"}, "まだ提出されていません");
-  const out = [
-    el("p",{class:"top"}, el("b",{},String(t.n)), who(t)),
-    el("h3",{id:"ptitle"}, t.title),
-    el("p",{class:"about"}, t.about),
-    el("h4",{}, "やること"), el("ul",{}, ...t.todo.map(x=>el("li",{},x))),
-  ];
+  const change = el("button",{class:"del",type:"button","aria-expanded":String(editing)}, editing ? "やめる" : "変える");
+  change.setAttribute("aria-label", editing ? "担当を変えるのをやめる" : "担当を変える");
+  change.onclick = () => { editing = !editing; detail(t); };
+  const out = [el("p",{class:"top"}, el("b",{},String(t.n)), who(t), change)];
+  if(editing) out.push(whoEdit(t));
+  out.push(el("h3",{id:"ptitle"}, t.title));
+  if(t.about) out.push(el("p",{class:"about"}, t.about));
+  if(t.todo) out.push(el("h4",{}, "やること"), el("ul",{}, ...t.todo.map(x=>el("li",{},x))));
   if(t.after) out.push(el("h4",{},"先に終わらせること"), el("p",{class:"out"}, `${t.after}　${TASKS[t.after-1].title}`));
+  if(t.out) out.push(el("h4",{}, "提出する物"), el("p",{class:"out"}, t.out));
   out.push(
-    el("h4",{}, "提出する物"), el("p",{class:"out"}, t.out),
     el("h4",{}, s.length ? `提出済み（${s.length}件）` : "未提出"),
     box,
     ...form(t));
+  // 消せるのは、サイトで足したタスクだけ
+  if(t.added){
+    const del = el("button",{class:"del end",type:"button"}, "このタスクを消す");
+    del.onclick = () => {
+      if(!confirm(s.length ? `このタスクと、提出された${s.length}件を消しますか？元には戻せません。` : "このタスクを消しますか？元には戻せません。")) return;
+      send(t, () => Store.removeTask(t.n, s), "消しています…", "#dmsg", "");
+    };
+    out.push(del, el("p",{id:"dmsg",class:"msg",role:"status"}));
+  }
   $("#body").replaceChildren(...out);
 }
 
+const go = h => { location.hash==="#"+h ? route() : location.hash = h; };
 function route(){
   const t = TASKS.find(t=>String(t.n)===location.hash.slice(1)), p = $("#panel");
-  if(!t){ if(p.open) p.close(); return; }
-  detail(t);
+  const add = location.hash==="#new";
+  if(!t && !add){ if(p.open) p.close(); return; }
+  editing = false;
+  add ? addForm() : detail(t);
   if(!p.open) p.showModal();
   p.scrollTop = 0;
 }
 $("#panel").addEventListener("close",()=>{ if(location.hash) history.replaceState(null,"",location.pathname+location.search); });
 $("#panel").addEventListener("click",e=>{ if(e.target===e.currentTarget) e.currentTarget.close(); });
+$("#add").onclick = () => go("new");
 $(".close").onclick = () => $("#panel").close();
 addEventListener("hashchange",route);
 
 // 矢印。カードの位置から計算して引く。
+// 各段は横に動くので、段の中の線はカードと一緒に動くように分けて引く
 function lines(){
-  let o = $("#track").getBoundingClientRect(), out = [];
   const small = matchMedia("(max-width:760px)").matches, gap = small?16:26, h = small?7:10, w = small?4.5:6;
-  const b = id => { const r=$(id).getBoundingClientRect(); return {x:r.left-o.left,y:r.top-o.top,r:r.right-o.left,b:r.bottom-o.top,cx:(r.left+r.right)/2-o.left,cy:(r.top+r.bottom)/2-o.top}; };
-  const L = (...p) => out.push(`<path d="M${p.map(q=>q.join(" ")).join("L")}"/>`);
-  const down = (x,y0,y1) => { L([x,y0],[x,y1-h+2]); out.push(`<polygon points="${x},${y1} ${x-w},${y1-h} ${x+w},${y1-h}"/>`); };
-  const right = (x0,x1,y) => { L([x0,y],[x1-h+2,y]); out.push(`<polygon points="${x1},${y} ${x1-h},${y-w} ${x1-h},${y+w}"/>`); };
-  const c=n=>b("#t"+n);
-  // 1段目は横に動くので、線も一緒に動くように分けて引く
-  for(const [a,z] of [[5,7],[6,8]]) small ? right(c(a).r,c(z).x,c(a).cy) : down(c(a).cx,c(a).b,c(z).y);
-  const y1=b("#g1").b+gap;
-  [1,2,3,4,7,8].forEach(n=>L([c(n).cx,c(n).b],[c(n).cx,y1]));
-  L([c(1).cx,y1],[c(8).cx,y1]);
-  $("#lines1").innerHTML = out.join("");
-  const bus = o.top + y1;
-  o = $("#flow").getBoundingClientRect(); out = [];
-  const s1=b("#s1"), s2=b("#s2");
-  down(s1.cx,bus-o.top,s1.y);
-  const y2=c(9).y-gap-2, y3=c(9).b+gap;
-  L([s1.cx,s1.b],[s1.cx,y2]); L([c(9).cx,y2],[c(12).cx,y2]); L([c(9).cx,y3],[c(12).cx,y3]);
-  [9,10,11,12].forEach(n=>{ down(c(n).cx,y2,c(n).y); L([c(n).cx,c(n).b],[c(n).cx,y3]); });
-  down(s2.cx,y3,s2.y);
-  const y4=c(13).y-gap-2;
-  L([s2.cx,s2.b],[s2.cx,y4],[c(13).cx,y4]); down(c(13).cx,y4,c(13).y);
-  right(c(13).r,c(14).x,c(13).cy); right(c(14).r,c(15).x,c(14).cy);
-  $("#lines").innerHTML = out.join("");
+  const pen = box => {
+    const o = $(box).getBoundingClientRect(), out = [];
+    const L = (...p) => out.push(`<path d="M${p.map(q=>q.join(" ")).join("L")}"/>`);
+    return {o, L,
+      b: id => { const r=$(id).getBoundingClientRect(); return {x:r.left-o.left,y:r.top-o.top,r:r.right-o.left,b:r.bottom-o.top,cx:(r.left+r.right)/2-o.left,cy:(r.top+r.bottom)/2-o.top}; },
+      down: (x,y0,y1) => { L([x,y0],[x,y1-h+2]); out.push(`<polygon points="${x},${y1} ${x-w},${y1-h} ${x+w},${y1-h}"/>`); },
+      right: (x0,x1,y) => { L([x0,y],[x1-h+2,y]); out.push(`<polygon points="${x1},${y} ${x1-h},${y-w} ${x1-h},${y+w}"/>`); },
+      show: id => { $(id).innerHTML = out.join(""); }};
+  };
+  const of = g => TASKS.filter(t=>t.g===g), chained = t => TASKS.some(x=>x.g===t.g && x.after===t.n);
+  const f = pen("#flow"), s1 = f.b("#s1"), s2 = f.b("#s2");
+
+  let p = pen("#k1"), c = t => p.b("#t"+(t.n||t));
+  for(const t of of(1)) if(t.after) small ? p.right(c(t.after).r,c(t).x,c(t).cy) : p.down(c(t.after).cx,c(t.after).b,c(t).y);
+  const y1 = p.b("#g1").b+gap, ends = of(1).filter(t=>!chained(t)).map(c);
+  const span = (a,y) => p.L([Math.min(...a),y],[Math.max(...a),y]);
+  ends.forEach(r=>p.L([r.cx,r.b],[r.cx,y1])); span(ends.map(r=>r.cx),y1);
+  p.show("#lines1");
+  f.down(s1.cx,p.o.top+y1-f.o.top,s1.y);
+
+  p = pen("#k2");
+  const mid = of(2).map(c), y2 = p.b("#g2").y-gap-2, y3 = p.b("#g2").b+gap;
+  mid.forEach(r=>{ p.down(r.cx,y2,r.y); p.L([r.cx,r.b],[r.cx,y3]); });
+  span(mid.map(r=>r.cx),y2); span(mid.map(r=>r.cx),y3);
+  p.show("#lines2");
+  f.L([s1.cx,s1.b],[s1.cx,p.o.top+y2-f.o.top]); f.down(s2.cx,p.o.top+y3-f.o.top,s2.y);
+
+  p = pen("#k3");
+  const y4 = p.b("#g3").y-gap-2, first = of(3).filter(t=>!t.after).map(c);
+  first.forEach(r=>p.down(r.cx,y4,r.y));
+  span([p.b("#s2").cx, ...first.map(r=>r.cx)],y4);
+  for(const t of of(3)) if(t.after) p.right(c(t.after).r,c(t).x,c(t).cy);
+  p.show("#lines3");
+  f.L([s2.cx,s2.b],[s2.cx,p.o.top+y4-f.o.top]);
+  f.show("#lines");
 }
 
 async function start(pass){
   DATA = await Store.login(pass);
-  TASKS = DATA.tasks;
   await load();
   document.title = DATA.title.join("　");
   $("#title").replaceChildren(DATA.title[0], el("span",{},DATA.title[1]));

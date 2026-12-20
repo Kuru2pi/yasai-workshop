@@ -25,6 +25,16 @@ const Store = (() => {
   const name = path => `${ROOT}/yasai/${pass}/${path}`;
   const put = (path, fields) => ({update:{name:name(path), fields}});
   const del = path => ({delete:name(path)});
+  // コレクションの中身を全部読む
+  async function all(path){
+    let out = [], page = "";
+    do{
+      const j = await get(path, "&pageSize=100" + (page && "&pageToken="+encodeURIComponent(page)));
+      out.push(...(j.documents||[])); page = j.nextPageToken || "";
+    }while(page);
+    return out;
+  }
+  const last = d => d.name.split("/").pop();
   const shot = (id, task, thumb) => put(`shots/${id}`, {task:{integerValue:String(task)}, thumb:str(thumb)});
 
   async function firstPage(buf){
@@ -85,13 +95,31 @@ const Store = (() => {
       return JSON.parse((await get("info/main")).fields.json.stringValue);
     },
     async list(){
-      let out = [], page = "";
-      do{
-        const j = await get("shots", "&pageSize=100" + (page && "&pageToken="+encodeURIComponent(page)));
-        out.push(...(j.documents||[])); page = j.nextPageToken || "";
-      }while(page);
-      return out.map(d=>({id:d.name.split("/").pop(), task:+d.fields.task.integerValue, at:d.createTime, body:parse(d.fields.thumb.stringValue)}))
+      return (await all("shots")).map(d=>({id:last(d), task:+d.fields.task.integerValue, at:d.createTime, body:parse(d.fields.thumb.stringValue)}))
         .filter(x=>x.body).sort((a,b)=>a.at<b.at?-1:1);
+    },
+    // サイトで変えた担当（who/番号）と、足したタスク（tasks/番号）。
+    // info/main とは別に置くので、中身を入れ直しても消えない
+    async edits(){
+      const [w, t] = await Promise.all([all("who"), all("tasks")]);
+      return {
+        who: Object.fromEntries(w.map(d=>[last(d), d.fields.who.stringValue])),
+        tasks: t.map(d=>({...JSON.parse(d.fields.json.stringValue), n:+last(d), added:true})).sort((a,b)=>a.n-b.n),
+      };
+    },
+    async setWho(n, who){ await commit([put(`who/${n}`, {who:str(who)})]); },
+    // 番号 n から順に、空いている番号で足す。同時に足されても上書きしない
+    async addTask(n, task, who){
+      for(let i=0;;i++,n++){
+        try{
+          await commit([{...put(`tasks/${n}`, {json:str(JSON.stringify(task))}), currentDocument:{exists:false}}, put(`who/${n}`, {who:str(who)})]);
+          return n;
+        }catch(e){ if(!/^4(00|09)$/.test(e.message) || i>=8) throw e; }
+      }
+    },
+    async removeTask(n, list){
+      for(const x of list) await this.remove(x.id, x.n);
+      await commit([del(`tasks/${n}`), del(`who/${n}`)]);
     },
     async full(id){
       if(cache[id]) return cache[id];
