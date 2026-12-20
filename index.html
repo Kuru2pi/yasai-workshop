@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>やることの流れ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LINE+Seed+JP:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="style.css?v=21">
+</head>
+<body>
+<form id="login" hidden>
+  <label for="key">パスワード</label>
+  <input id="key" type="password" autocomplete="current-password">
+  <p id="loginmsg" role="status"></p>
+  <button class="btn" id="enter" type="submit">開く</button>
+</form>
+<div id="app" hidden>
+<header>
+  <h1 id="title"></h1>
+  <p id="count" aria-live="polite"></p>
+</header>
+<main id="flow">
+  <svg id="lines" aria-hidden="true"></svg>
+  <h2 id="h1"></h2>
+  <div class="scroll"><div class="track" id="track">
+    <svg id="lines1" aria-hidden="true"></svg>
+    <div class="row six" id="g1"></div>
+  </div></div>
+  <p class="stone dark" id="s1"></p>
+  <h2 id="h2"></h2>
+  <div class="row four" id="g2"></div>
+  <p class="stone lime" id="s2"></p>
+  <h2 id="h3"></h2>
+  <div class="row three" id="g3"></div>
+</main>
+</div>
+<dialog id="panel" aria-labelledby="ptitle">
+  <div class="inner">
+    <button class="close" type="button" aria-label="閉じる"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M5 5l14 14M19 5L5 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+    <div id="body"></div>
+  </div>
+</dialog>
+<script src="store.js?v=21"></script>
+<script src="app.js?v=21"></script>
+</body>
+</html>
