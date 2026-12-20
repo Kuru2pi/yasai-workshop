@@ -25,8 +25,11 @@ h2{font-size:18px;font-weight:800;line-height:1.35;margin-bottom:18px}
 .row{display:grid;gap:var(--gap);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
 .six{row-gap:40px}
 .card{grid-row:1}
-#t7{grid-area:2/5}
-#t8{grid-area:2/6}
+/* 少ない時は、カードを広げずに中央へ寄せる */
+#k1{--base:6}
+#k2{--base:4}
+#k3{--base:3}
+.few .row{justify-content:center;grid-auto-columns:minmax(0,calc((100% - (var(--base) - 1)*var(--gap))/var(--base)))}
 .card{position:relative;display:flex;flex-direction:column;width:100%;background:var(--box);border:0;border-radius:10px;padding:10px;font:inherit;color:inherit;text-align:left;cursor:pointer;transition:background .15s}
 .card:hover{background:#e7e7e2}
 .card:focus-visible,.btn:focus-visible,.close:focus-visible,.shots a:focus-visible{outline:3px solid #6a3fb5;outline-offset:2px}
@@ -60,7 +63,8 @@ dialog::backdrop{background:rgba(30,30,30,.38)}
 .chips+.field{margin-top:8px}
 .pair{display:flex;gap:8px;margin-top:8px}
 .whoedit{margin:8px 0 24px}
-.end{display:block;margin-top:32px}
+.end{display:block;max-width:none;margin-top:40px}
+.back{margin:40px 0 8px}
 .state{font-size:14px;font-weight:700;margin-bottom:8px}
 .shots{display:grid;gap:12px}
 .shots a{display:block;border:1px solid var(--line);border-radius:6px;overflow:hidden}
@@ -108,21 +112,17 @@ p.out{font-size:15px}
  .scroll{margin:0 -10px;scrollbar-width:none}
  .scroll::-webkit-scrollbar{display:none}
  .track{padding:3px 10px 18px}
- #k1{width:max-content;min-width:0;padding:3px 14px 18px}
+ #k1{width:max-content;min-width:100%;padding:3px 14px 18px}
  #k2,#k3{--min:0px;padding-top:20px}
  #k2.more,#k3.more{--min:27vw}
  #k2{--gap:10px}
  #k3{--gap:26px}
  h2{font-size:min(15px,3.7vw);margin:0 4px 10px}
  #flow svg path{stroke-width:1.5}
- .six{display:flex;gap:10px}
+ .six{display:flex;gap:10px;justify-content:center}
  .six .card{flex:none;width:clamp(118px,37vw,170px)}
- /* 5→7、6→8 を横につなぐ */
- #t5{order:1}
- #t7{order:2;margin-left:18px}
- #t6{order:3}
- #t8{order:4;margin-left:18px}
- #t8~.card{order:5}
+ /* 前のタスクがある物は、右どなりに矢印でつなぐ */
+ .next{margin-left:18px}
  .card{padding:4px 4px 8px;border-radius:8px;align-items:stretch;text-align:center}
  .pic{aspect-ratio:1;font-size:10px;border-radius:5px}
  .four .pic,.three .pic{font-size:12px;aspect-ratio:4/3}

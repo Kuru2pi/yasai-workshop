@@ -117,6 +117,9 @@ const Store = (() => {
         }catch(e){ if(!/^4(00|09)$/.test(e.message) || i>=8) throw e; }
       }
     },
+    // 最初からあるタスクは、印をつけて隠すだけ。印を消せば戻る
+    async hideTask(n){ await commit([put(`tasks/${n}`, {json:str('{"gone":true}')})]); },
+    async showTask(n){ await commit([del(`tasks/${n}`)]); },
     async removeTask(n, list){
       for(const x of list) await this.remove(x.id, x.n);
       await commit([del(`tasks/${n}`), del(`who/${n}`)]);

@@ -5,12 +5,17 @@ const el = (tag, attrs={}, ...kids) => {
   e.append(...kids);
   return e;
 };
-let DATA, TASKS = [], shots = {};   // shots は 番号 → [{id, src / text / pdf}]
+let DATA, TASKS = [], GONE = [], shots = {};   // shots は 番号 → [{id, src / text / pdf}]
 const KEY = "yasai-workshop-pass";
 
 async function load(){
   const [list, ed] = await Promise.all([Store.list(), Store.edits()]);
-  TASKS = [...DATA.tasks, ...ed.tasks].map(t => t.n in ed.who ? {...t, who:ed.who[t.n]} : t);
+  const hidden = new Set(ed.tasks.filter(t=>t.gone).map(t=>t.n));
+  GONE = DATA.tasks.filter(t=>hidden.has(t.n));
+  // 前のタスクが消えていたら、さらに前のタスクにつなぐ
+  const before = t => { let a = t.after; while(hidden.has(a)) a = DATA.tasks.find(x=>x.n===a).after; return a; };
+  TASKS = [...DATA.tasks.filter(t=>!hidden.has(t.n)), ...ed.tasks.filter(t=>!t.gone)]
+    .map(t => ({...t, after:before(t), who:t.n in ed.who ? ed.who[t.n] : t.who}));
   shots = {};
   list.forEach(x=>(shots[x.task] ??= []).push({...x.body, id:x.id}));
 }
@@ -35,11 +40,19 @@ function cards(){
     rows[t.g].push(c);
   }
   // 足したタスクは同じ段の右に並べる。入りきらなければ横に動かす
+  // 1段目だけは、前のタスクがある物をその下に置く（スマホでは右どなり）
+  const top = TASKS.filter(t=>t.g===1 && !t.after).map(t=>t.n);
+  for(const c of rows[1]){
+    const t = TASKS.find(t=>"t"+t.n===c.id), i = top.indexOf(t.after||t.n);
+    c.style.gridArea = `${t.after?2:1}/${i+1}`; c.style.order = i*2+(t.after?1:0);
+    if(t.after) c.classList.add("next");
+  }
   for(const [g,base] of [[1,6],[2,4],[3,3]]){
-    const n = g===1 ? rows[1].length-2 : rows[g].length;   // 7と8は、5と6の下
+    const n = g===1 ? top.length : rows[g].length;
     $("#g"+g).replaceChildren(...rows[g]);
     $("#k"+g).style.setProperty("--n", n);
     $("#k"+g).classList.toggle("more", n>base);
+    $("#k"+g).classList.toggle("few", n<base);
   }
   const done = TASKS.filter(t=>shots[t.n]).length;
   $("#count").replaceChildren(`${TASKS.length}個のうち`, el("b",{},String(done)), "個 提出済み");
@@ -129,7 +142,7 @@ function addForm(){
     if(busy) return;
     busy = true; go.disabled = true; msg.textContent = "追加しています…";
     try{
-      const n = await Store.addTask(Math.max(...TASKS.map(t=>t.n))+1, {g:draft.g, title:name, about:draft.about.trim()}, draft.who);
+      const n = await Store.addTask(Math.max(...DATA.tasks.map(t=>t.n), ...TASKS.map(t=>t.n))+1, {g:draft.g, title:name, about:draft.about.trim()}, draft.who);
       draft = fresh();
       try{ await load(); }catch(e){ location.reload(); return; }
       cards(); lines();
@@ -139,7 +152,23 @@ function addForm(){
     }catch(e){ msg.textContent = why(e); }
     busy = false; go.disabled = false;
   };
-  $("#body").replaceChildren(el("h3",{id:"ptitle"}, "タスクを追加"), f);
+  const out = [el("h3",{id:"ptitle"}, "タスクを追加"), f];
+  if(GONE.length){
+    const list = el("div",{class:"chips"}), note = el("p",{class:"msg",role:"status"});
+    for(const t of GONE){
+      const b = el("button",{class:"chip",type:"button"}, `${t.n}　${t.short}`);
+      b.onclick = async () => {
+        if(busy) return;
+        busy = true; note.textContent = "戻しています…";
+        try{ await Store.showTask(t.n); await load(); cards(); lines(); $("#panel").close(); }
+        catch(e){ note.textContent = why(e); }
+        busy = false;
+      };
+      list.append(b);
+    }
+    out.push(el("h4",{class:"back"}, "消したタスクを戻す"), list, note);
+  }
+  $("#body").replaceChildren(...out);
 }
 
 const drafts = {};   // 書きかけの文字
@@ -202,21 +231,19 @@ function detail(t){
   out.push(el("h3",{id:"ptitle"}, t.title));
   if(t.about) out.push(el("p",{class:"about"}, t.about));
   if(t.todo) out.push(el("h4",{}, "やること"), el("ul",{}, ...t.todo.map(x=>el("li",{},x))));
-  if(t.after) out.push(el("h4",{},"先に終わらせること"), el("p",{class:"out"}, `${t.after}　${TASKS[t.after-1].title}`));
+  if(t.after) out.push(el("h4",{},"先に終わらせること"), el("p",{class:"out"}, `${t.after}　${TASKS.find(x=>x.n===t.after).title}`));
   if(t.out) out.push(el("h4",{}, "提出する物"), el("p",{class:"out"}, t.out));
   out.push(
     el("h4",{}, s.length ? `提出済み（${s.length}件）` : "未提出"),
     box,
     ...form(t));
-  // 消せるのは、サイトで足したタスクだけ
-  if(t.added){
-    const del = el("button",{class:"del end",type:"button"}, "このタスクを消す");
-    del.onclick = () => {
-      if(!confirm(s.length ? `このタスクと、提出された${s.length}件を消しますか？元には戻せません。` : "このタスクを消しますか？元には戻せません。")) return;
-      send(t, () => Store.removeTask(t.n, s), "消しています…", "#dmsg", "");
-    };
-    out.push(del, el("p",{id:"dmsg",class:"msg",role:"status"}));
-  }
+  const del = el("button",{class:"open end",type:"button"}, "このタスクを消す");
+  del.onclick = () => {
+    if(!confirm(!t.added ? "このタスクを流れ図から消しますか？「タスクを追加」の画面から戻せます。"
+      : s.length ? `このタスクと、提出された${s.length}件を消しますか？元には戻せません。` : "このタスクを消しますか？元には戻せません。")) return;
+    send(t, () => t.added ? Store.removeTask(t.n, s) : Store.hideTask(t.n), "消しています…", "#dmsg", "");
+  };
+  out.push(del, el("p",{id:"dmsg",class:"msg",role:"status"}));
   $("#body").replaceChildren(...out);
 }
 
@@ -256,24 +283,25 @@ function lines(){
   for(const t of of(1)) if(t.after) small ? p.right(c(t.after).r,c(t).x,c(t).cy) : p.down(c(t.after).cx,c(t.after).b,c(t).y);
   const y1 = p.b("#g1").b+gap, ends = of(1).filter(t=>!chained(t)).map(c);
   const span = (a,y) => p.L([Math.min(...a),y],[Math.max(...a),y]);
-  ends.forEach(r=>p.L([r.cx,r.b],[r.cx,y1])); span(ends.map(r=>r.cx),y1);
+  ends.forEach(r=>p.L([r.cx,r.b],[r.cx,y1])); if(ends.length) span([p.b("#s1").cx, ...ends.map(r=>r.cx)],y1);
   p.show("#lines1");
-  f.down(s1.cx,p.o.top+y1-f.o.top,s1.y);
+  if(ends.length) f.down(s1.cx,p.o.top+y1-f.o.top,s1.y);
 
   p = pen("#k2");
   const mid = of(2).map(c), y2 = p.b("#g2").y-gap-2, y3 = p.b("#g2").b+gap;
   mid.forEach(r=>{ p.down(r.cx,y2,r.y); p.L([r.cx,r.b],[r.cx,y3]); });
-  span(mid.map(r=>r.cx),y2); span(mid.map(r=>r.cx),y3);
+  if(mid.length) for(const y of [y2,y3]) span([p.b("#s1").cx, ...mid.map(r=>r.cx)],y);
   p.show("#lines2");
-  f.L([s1.cx,s1.b],[s1.cx,p.o.top+y2-f.o.top]); f.down(s2.cx,p.o.top+y3-f.o.top,s2.y);
+  if(!mid.length) f.down(s1.cx,s1.b,s2.y);
+  else{ f.L([s1.cx,s1.b],[s1.cx,p.o.top+y2-f.o.top]); f.down(s2.cx,p.o.top+y3-f.o.top,s2.y); }
 
   p = pen("#k3");
   const y4 = p.b("#g3").y-gap-2, first = of(3).filter(t=>!t.after).map(c);
   first.forEach(r=>p.down(r.cx,y4,r.y));
-  span([p.b("#s2").cx, ...first.map(r=>r.cx)],y4);
+  if(first.length) span([p.b("#s2").cx, ...first.map(r=>r.cx)],y4);
   for(const t of of(3)) if(t.after) p.right(c(t.after).r,c(t).x,c(t).cy);
   p.show("#lines3");
-  f.L([s2.cx,s2.b],[s2.cx,p.o.top+y4-f.o.top]);
+  if(first.length) f.L([s2.cx,s2.b],[s2.cx,p.o.top+y4-f.o.top]);
   f.show("#lines");
 }
 
